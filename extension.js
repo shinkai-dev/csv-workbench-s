@@ -2,8 +2,15 @@
 
 const vscode = require('vscode');
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
-const { isSupportedFileName, timestampedExportName } = require('./lib/helpers');
+const {
+  isSupportedFileName,
+  timestampedExportName,
+  escapeGlob,
+  fileNameFromPath,
+  isLargeFile
+} = require('./lib/helpers');
 
 const SETTINGS_KEY = 'csvWorkbenchS.settings';
 const panels = new Map();
@@ -23,7 +30,10 @@ const MESSAGES = {
     continue: '続行',
     unsafeExport: 'ダブルクォーテーションを使用しない設定ですが、区切り文字、改行、引用符を含む値があります。出力したファイルを正しく読み込めない可能性があります',
     exportAnyway: 'このままエクスポート',
-    export: 'エクスポート'
+    export: 'エクスポート',
+    overwriteOriginal: '元ファイルには上書きできません。別のファイル名を選んでください',
+    largeFile: (sizeMb) => `ファイルサイズが約${sizeMb}MBあります。読み込みに時間がかかり、メモリを多く使う場合があります。開きますか`,
+    openAnyway: '開く'
   },
   en: {
     openAsTable: 'Open as Table',
@@ -38,7 +48,10 @@ const MESSAGES = {
     continue: 'Continue',
     unsafeExport: 'Quotes are disabled, but some values contain delimiters, line breaks, or quotes. The exported file may not be parsed correctly.',
     exportAnyway: 'Export Anyway',
-    export: 'Export'
+    export: 'Export',
+    overwriteOriginal: 'The original file cannot be overwritten. Choose a different file name.',
+    largeFile: (sizeMb) => `This file is about ${sizeMb} MB. Loading it may take time and use a lot of memory. Open it?`,
+    openAnyway: 'Open'
   }
 };
 
@@ -51,8 +64,21 @@ function uiLanguage(language) {
   return vscode.env.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
 }
 
-function t(key, language) {
-  return MESSAGES[uiLanguage(language)][key];
+function t(key, language, ...args) {
+  const value = MESSAGES[uiLanguage(language)][key];
+  return typeof value === 'function' ? value(...args) : value;
+}
+
+async function confirmLargeFile(size, language) {
+  if (!isLargeFile(size)) return true;
+  const openLabel = t('openAnyway', language);
+  const sizeMb = Math.ceil(Number(size) / (1024 * 1024));
+  const answer = await vscode.window.showWarningMessage(
+    t('largeFile', language, sizeMb),
+    { modal: true },
+    openLabel
+  );
+  return answer === openLabel;
 }
 
 function activate(context) {
@@ -99,12 +125,13 @@ async function openPanel(uri) {
   }
 
   const stat = await vscode.workspace.fs.stat(uri);
-  if (stat.type !== vscode.FileType.File) {
+  if (!(stat.type & vscode.FileType.File)) {
     throw new Error(t('notFile'));
   }
   if (!isSupportedFileName(uri.path)) {
     throw new Error(t('unsupported'));
   }
+  if (!(await confirmLargeFile(stat.size))) return;
 
   const fileName = fileNameFromUri(uri) || 'data.csv';
   const panel = vscode.window.createWebviewPanel(
@@ -153,19 +180,14 @@ async function openPanel(uri) {
 }
 
 function fileNameFromUri(uri) {
-  const base = path.posix.basename(uri.path);
-  try {
-    return decodeURIComponent(base);
-  } catch (_) {
-    return base;
-  }
+  return fileNameFromPath(uri.path);
 }
 
 function watchFile(state) {
   const dir = path.posix.dirname(state.uri.path);
   const pattern = new vscode.RelativePattern(
     state.uri.with({ path: dir === '.' ? '/' : dir }),
-    state.fileName
+    escapeGlob(state.fileName)
   );
   const watcher = vscode.workspace.createFileSystemWatcher(pattern);
   watcher.onDidChange(() => {
@@ -177,7 +199,11 @@ function watchFile(state) {
   state.watcher = watcher;
 }
 
-async function loadFile(state, isReload) {
+async function loadFile(state, isReload, language) {
+  if (isReload) {
+    const stat = await vscode.workspace.fs.stat(state.uri);
+    if (!(await confirmLargeFile(stat.size, language))) return;
+  }
   const bytes = await vscode.workspace.fs.readFile(state.uri);
   const message = {
     type: 'loadFile',
@@ -246,7 +272,7 @@ async function handleMessage(state, message) {
       );
       if (answer !== reloadLabel) return;
     }
-    await loadFile(state, true);
+    await loadFile(state, true, message.language);
     return;
   }
 
@@ -307,6 +333,12 @@ async function exportFile(state, message) {
     return;
   }
 
+  if (target.toString() === state.uri.toString()) {
+    vscode.window.showErrorMessage(t('overwriteOriginal', message.language));
+    state.panel.webview.postMessage({ type: 'exportResult', status: 'cancelled' });
+    return;
+  }
+
   try {
     await vscode.workspace.fs.writeFile(target, Buffer.from(content, 'utf8'));
     state.panel.webview.postMessage({
@@ -352,12 +384,7 @@ function getWebviewContent(webview) {
 }
 
 function getNonce() {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let value = '';
-  for (let i = 0; i < 32; i++) {
-    value += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return value;
+  return crypto.randomBytes(24).toString('base64url');
 }
 
 function deactivate() {}

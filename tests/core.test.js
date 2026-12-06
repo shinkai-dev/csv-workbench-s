@@ -4,7 +4,14 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { isSupportedFileName, timestampedExportName } = require('../lib/helpers');
+const {
+  isSupportedFileName,
+  timestampedExportName,
+  escapeGlob,
+  fileNameFromPath,
+  isLargeFile,
+  LARGE_FILE_BYTES
+} = require('../lib/helpers');
 
 const root = path.join(__dirname, '..');
 const context = {
@@ -212,6 +219,33 @@ check('export defaults detect quotes after spaces', () => {
     Exporter.detectDefaults('"id", "name"\n"001", "Alice"', ',', { hasBom: false }),
     { format: 'csv', quoteMode: 'all', bom: false, newline: 'lf' }
   );
+});
+
+check('keeps a trailing quoted empty value', () => {
+  eq(CSVParser.parseCSV('x\n""\n', ','), [['x'], ['']]);
+  eq(CSVParser.parseCSV('x\n\n', ','), [['x'], ['']]);
+  eq(CSVParser.parseCSV('x\n', ','), [['x']]);
+});
+
+check('manual tab delimiter option matches the app mapping', () => {
+  const html = fs.readFileSync(path.join(root, 'webview', 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'webview', 'js', 'app.js'), 'utf8');
+  assert.ok(html.includes('<option value="\\t">'));
+  assert.ok(app.includes("if (delimiter === '\\\\t') delimiter = '\\t';"));
+});
+
+check('host helpers handle glob names, percent names, and large files', () => {
+  assert.strictEqual(escapeGlob('data[1]*?.csv'), 'data[[]1[]][*][?].csv');
+  assert.strictEqual(fileNameFromPath('/tmp/100%20.csv'), '100%20.csv');
+  assert.strictEqual(isLargeFile(LARGE_FILE_BYTES), false);
+  assert.strictEqual(isLargeFile(LARGE_FILE_BYTES + 1), true);
+});
+
+check('host guards cover symlinks, overwrite, and nonce generation', () => {
+  const extension = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
+  assert.ok(extension.includes('stat.type & vscode.FileType.File'));
+  assert.ok(extension.includes('target.toString() === state.uri.toString()'));
+  assert.ok(extension.includes('crypto.randomBytes(24)'));
 });
 
 console.log(`\n${passed} tests passed`);

@@ -49,9 +49,6 @@
         : 'Could not parse the file because a quoted field is not closed');
     }
     if (field !== '' || row.length) endRow();
-    while (rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === '') {
-      rows.pop();
-    }
 
     let width = 0;
     for (const r of rows) width = Math.max(width, r.length);

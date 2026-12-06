@@ -36,7 +36,6 @@
 
     let inQuotes = false;
     let fieldQuoted = false;
-    let fieldStarted = false;
     let fieldText = '';
     let pendingField = source.length > 0;
 
@@ -49,7 +48,6 @@
         }
       }
       fieldQuoted = false;
-      fieldStarted = false;
       fieldText = '';
       pendingField = true;
     }
@@ -73,7 +71,6 @@
       if (c === '"' && fieldText.trim() === '') {
         inQuotes = true;
         fieldQuoted = true;
-        fieldStarted = true;
         fieldText = '';
         pendingField = true;
       } else if (c === delimiter) {
@@ -87,7 +84,6 @@
         endField();
         pendingField = false;
       } else {
-        fieldStarted = true;
         fieldText += c;
         pendingField = true;
       }

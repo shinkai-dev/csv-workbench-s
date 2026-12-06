@@ -9,7 +9,9 @@ const {
   timestampedExportName,
   escapeGlob,
   fileNameFromPath,
-  isLargeFile
+  isLargeFile,
+  normalizeUriForCompare,
+  sameFileIdentity
 } = require('./lib/helpers');
 
 const SETTINGS_KEY = 'csvWorkbenchS.settings';
@@ -333,9 +335,9 @@ async function exportFile(state, message) {
     return;
   }
 
-  if (target.toString() === state.uri.toString()) {
+  if (await isSameFile(target, state.uri)) {
     vscode.window.showErrorMessage(t('overwriteOriginal', message.language));
-    state.panel.webview.postMessage({ type: 'exportResult', status: 'cancelled' });
+    state.panel.webview.postMessage({ type: 'exportResult', status: 'blocked' });
     return;
   }
 
@@ -349,6 +351,22 @@ async function exportFile(state, message) {
   } catch (error) {
     state.panel.webview.postMessage({ type: 'exportResult', status: 'error' });
     throw error;
+  }
+}
+
+async function isSameFile(target, source) {
+  if (normalizeUriForCompare(target.toString()) === normalizeUriForCompare(source.toString())) {
+    return true;
+  }
+  if (target.scheme !== 'file' || source.scheme !== 'file') return false;
+  try {
+    const [targetStat, sourceStat] = await Promise.all([
+      fs.promises.stat(target.fsPath),
+      fs.promises.stat(source.fsPath)
+    ]);
+    return sameFileIdentity(targetStat, sourceStat);
+  } catch (_) {
+    return false;
   }
 }
 

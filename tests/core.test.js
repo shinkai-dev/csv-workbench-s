@@ -10,7 +10,9 @@ const {
   escapeGlob,
   fileNameFromPath,
   isLargeFile,
-  LARGE_FILE_BYTES
+  LARGE_FILE_BYTES,
+  normalizeUriForCompare,
+  sameFileIdentity
 } = require('../lib/helpers');
 
 const root = path.join(__dirname, '..');
@@ -244,8 +246,22 @@ check('host helpers handle glob names, percent names, and large files', () => {
 check('host guards cover symlinks, overwrite, and nonce generation', () => {
   const extension = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
   assert.ok(extension.includes('stat.type & vscode.FileType.File'));
-  assert.ok(extension.includes('target.toString() === state.uri.toString()'));
+  assert.ok(extension.includes('await isSameFile(target, state.uri)'));
+  assert.ok(extension.includes("status: 'blocked'"));
   assert.ok(extension.includes('crypto.randomBytes(24)'));
+});
+
+check('overwrite guard compares case and file identity', () => {
+  assert.strictEqual(
+    normalizeUriForCompare('file:///tmp/Data.csv', 'darwin'),
+    normalizeUriForCompare('file:///tmp/data.csv', 'darwin')
+  );
+  assert.notStrictEqual(
+    normalizeUriForCompare('file:///tmp/Data.csv', 'linux'),
+    normalizeUriForCompare('file:///tmp/data.csv', 'linux')
+  );
+  assert.strictEqual(sameFileIdentity({ dev: 1, ino: 2 }, { dev: 1, ino: 2 }), true);
+  assert.strictEqual(sameFileIdentity({ dev: 1, ino: 2 }, { dev: 1, ino: 3 }), false);
 });
 
 console.log(`\n${passed} tests passed`);

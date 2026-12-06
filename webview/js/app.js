@@ -149,6 +149,7 @@
     if (data.type === 'fileDeleted') { message(I18n.t('fileDeleted')); return; }
     if (data.type === 'exportResult') {
       if (data.status === 'success') message(I18n.t('savedFile') + (data.name ? ' ' + data.name : ''));
+      else if (data.status === 'blocked') message(I18n.t('exportBlocked'));
       else if (data.status === 'cancelled') message(I18n.t('exportCancelled'));
       else message(I18n.t('saveError'));
     }

@@ -1,0 +1,365 @@
+'use strict';
+
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const { isSupportedFileName, timestampedExportName } = require('./lib/helpers');
+
+const SETTINGS_KEY = 'csvWorkbenchS.settings';
+const panels = new Map();
+let extensionContext;
+
+const MESSAGES = {
+  ja: {
+    openAsTable: '表で開く',
+    csvTsvFiles: 'CSV / TSV ファイル',
+    csvFiles: 'CSV ファイル',
+    tsvFiles: 'TSV ファイル',
+    notFile: '選択された項目はファイルではありません',
+    unsupported: 'CSVとTSVファイルだけに対応しています',
+    reloadWarning: '再読み込みすると、この画面の一時修正は破棄されます。元ファイルは変更されていません',
+    reload: '再読み込み',
+    reparseWarning: '文字コードや区切り文字を変更すると、この画面の一時修正は破棄されます。元ファイルは変更されていません',
+    continue: '続行',
+    unsafeExport: 'ダブルクォーテーションを使用しない設定ですが、区切り文字、改行、引用符を含む値があります。出力したファイルを正しく読み込めない可能性があります',
+    exportAnyway: 'このままエクスポート',
+    export: 'エクスポート'
+  },
+  en: {
+    openAsTable: 'Open as Table',
+    csvTsvFiles: 'CSV / TSV files',
+    csvFiles: 'CSV files',
+    tsvFiles: 'TSV files',
+    notFile: 'The selected item is not a file.',
+    unsupported: 'Only CSV and TSV files are supported.',
+    reloadWarning: 'Reloading will discard temporary cell edits in this view. The original file has not been changed.',
+    reload: 'Reload',
+    reparseWarning: 'Changing the encoding or delimiter will discard temporary cell edits in this view. The original file has not been changed.',
+    continue: 'Continue',
+    unsafeExport: 'Quotes are disabled, but some values contain delimiters, line breaks, or quotes. The exported file may not be parsed correctly.',
+    exportAnyway: 'Export Anyway',
+    export: 'Export'
+  }
+};
+
+function uiLanguage(language) {
+  if (language === 'ja' || language === 'en') return language;
+  const settings = extensionContext ? getSettings() : null;
+  if (settings && (settings.language === 'ja' || settings.language === 'en')) {
+    return settings.language;
+  }
+  return vscode.env.language.toLowerCase().startsWith('ja') ? 'ja' : 'en';
+}
+
+function t(key, language) {
+  return MESSAGES[uiLanguage(language)][key];
+}
+
+function activate(context) {
+  extensionContext = context;
+  context.subscriptions.push(
+    vscode.commands.registerCommand('csvWorkbenchS.open', async (resource) => {
+      try {
+        const uri = await resolveTargetUri(resource);
+        if (!uri) return;
+        await openPanel(uri);
+      } catch (error) {
+        vscode.window.showErrorMessage(
+          `CSV Workbench S: ${error && error.message ? error.message : error}`
+        );
+      }
+    })
+  );
+}
+
+async function resolveTargetUri(resource) {
+  if (resource instanceof vscode.Uri) return resource;
+
+  const activeUri = vscode.window.activeTextEditor?.document?.uri;
+  if (activeUri && isSupportedFileName(activeUri.path)) return activeUri;
+
+  const selected = await vscode.window.showOpenDialog({
+    canSelectFiles: true,
+    canSelectFolders: false,
+    canSelectMany: false,
+    openLabel: t('openAsTable'),
+    filters: {
+      [t('csvTsvFiles')]: ['csv', 'tsv']
+    }
+  });
+  return selected && selected[0];
+}
+
+async function openPanel(uri) {
+  const key = uri.toString();
+  const existing = panels.get(key);
+  if (existing) {
+    existing.panel.reveal(vscode.ViewColumn.Active);
+    return;
+  }
+
+  const stat = await vscode.workspace.fs.stat(uri);
+  if (stat.type !== vscode.FileType.File) {
+    throw new Error(t('notFile'));
+  }
+  if (!isSupportedFileName(uri.path)) {
+    throw new Error(t('unsupported'));
+  }
+
+  const fileName = fileNameFromUri(uri) || 'data.csv';
+  const panel = vscode.window.createWebviewPanel(
+    'csvWorkbenchS',
+    fileName,
+    vscode.ViewColumn.Active,
+    {
+      enableScripts: true,
+      retainContextWhenHidden: true,
+      localResourceRoots: [
+        vscode.Uri.file(path.join(__dirname, 'webview')),
+        vscode.Uri.file(path.join(__dirname, 'media'))
+      ]
+    }
+  );
+
+  const state = {
+    uri,
+    fileName,
+    panel,
+    ready: false,
+    pendingLoad: null,
+    watcher: null
+  };
+  panels.set(key, state);
+
+  panel.webview.html = getWebviewContent(panel.webview);
+
+  panel.onDidDispose(() => {
+    if (state.watcher) state.watcher.dispose();
+    panels.delete(key);
+  });
+
+  panel.webview.onDidReceiveMessage(async (message) => {
+    try {
+      await handleMessage(state, message);
+    } catch (error) {
+      vscode.window.showErrorMessage(
+        `CSV Workbench S: ${error && error.message ? error.message : error}`
+      );
+    }
+  });
+
+  watchFile(state);
+  await loadFile(state, false);
+}
+
+function fileNameFromUri(uri) {
+  const base = path.posix.basename(uri.path);
+  try {
+    return decodeURIComponent(base);
+  } catch (_) {
+    return base;
+  }
+}
+
+function watchFile(state) {
+  const dir = path.posix.dirname(state.uri.path);
+  const pattern = new vscode.RelativePattern(
+    state.uri.with({ path: dir === '.' ? '/' : dir }),
+    state.fileName
+  );
+  const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+  watcher.onDidChange(() => {
+    state.panel.webview.postMessage({ type: 'fileChanged' });
+  });
+  watcher.onDidDelete(() => {
+    state.panel.webview.postMessage({ type: 'fileDeleted' });
+  });
+  state.watcher = watcher;
+}
+
+async function loadFile(state, isReload) {
+  const bytes = await vscode.workspace.fs.readFile(state.uri);
+  const message = {
+    type: 'loadFile',
+    name: state.fileName,
+    base64: Buffer.from(bytes).toString('base64'),
+    settings: getSettings(),
+    reload: Boolean(isReload)
+  };
+  if (state.ready) {
+    state.panel.webview.postMessage(message);
+  } else {
+    state.pendingLoad = message;
+  }
+}
+
+function getSettings() {
+  const saved = extensionContext.globalState.get(SETTINGS_KEY);
+  if (saved && typeof saved === 'object') return saved;
+
+  const kind = vscode.window.activeColorTheme.kind;
+  return {
+    language: vscode.env.language.toLowerCase().startsWith('ja') ? 'ja' : 'en',
+    theme: kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight
+      ? 'light'
+      : kind === vscode.ColorThemeKind.HighContrast
+        ? 'contrast'
+        : 'dark',
+    fontSize: 'medium'
+  };
+}
+
+async function handleMessage(state, message) {
+  if (!message || typeof message.type !== 'string') return;
+
+  if (message.type === 'ready') {
+    state.ready = true;
+    if (state.pendingLoad) {
+      state.panel.webview.postMessage(state.pendingLoad);
+      state.pendingLoad = null;
+    }
+    return;
+  }
+
+  if (message.type === 'saveSettings' && message.settings && typeof message.settings === 'object') {
+    const settings = {
+      language: message.settings.language === 'en' ? 'en' : 'ja',
+      theme: ['dark', 'light', 'contrast'].includes(message.settings.theme)
+        ? message.settings.theme
+        : 'dark',
+      fontSize: ['small', 'medium', 'large'].includes(message.settings.fontSize)
+        ? message.settings.fontSize
+        : 'medium'
+    };
+    await extensionContext.globalState.update(SETTINGS_KEY, settings);
+    return;
+  }
+
+  if (message.type === 'reload') {
+    const modified = Number(message.modified) || 0;
+    if (modified > 0) {
+      const reloadLabel = t('reload', message.language);
+      const answer = await vscode.window.showWarningMessage(
+        t('reloadWarning', message.language),
+        { modal: true },
+        reloadLabel
+      );
+      if (answer !== reloadLabel) return;
+    }
+    await loadFile(state, true);
+    return;
+  }
+
+  if (message.type === 'confirmReparse') {
+    const continueLabel = t('continue', message.language);
+    const answer = await vscode.window.showWarningMessage(
+      t('reparseWarning', message.language),
+      { modal: true },
+      continueLabel
+    );
+    state.panel.webview.postMessage({
+      type: 'confirmReparseResult',
+      confirmed: answer === continueLabel,
+      encoding: typeof message.encoding === 'string' ? message.encoding : 'auto',
+      delimiter: typeof message.delimiter === 'string' ? message.delimiter : 'auto'
+    });
+    return;
+  }
+
+  if (message.type === 'export') {
+    await exportFile(state, message);
+  }
+}
+
+async function exportFile(state, message) {
+  const format = message.format === 'tsv' ? 'tsv' : 'csv';
+  const content = typeof message.content === 'string' ? message.content : '';
+
+  if (message.unsafe) {
+    const exportAnywayLabel = t('exportAnyway', message.language);
+    const answer = await vscode.window.showWarningMessage(
+      t('unsafeExport', message.language),
+      { modal: true },
+      exportAnywayLabel
+    );
+    if (answer !== exportAnywayLabel) {
+      state.panel.webview.postMessage({ type: 'exportResult', status: 'cancelled' });
+      return;
+    }
+  }
+
+  const fileName = timestampedExportName(state.fileName, format, new Date());
+  const dir = path.posix.dirname(state.uri.path);
+  const defaultUri = state.uri.with({
+    path: path.posix.join(dir === '.' ? '/' : dir, fileName)
+  });
+
+  const target = await vscode.window.showSaveDialog({
+    defaultUri,
+    saveLabel: t('export', message.language),
+    filters: format === 'tsv'
+      ? { [t('tsvFiles', message.language)]: ['tsv'], [t('csvFiles', message.language)]: ['csv'] }
+      : { [t('csvFiles', message.language)]: ['csv'], [t('tsvFiles', message.language)]: ['tsv'] }
+  });
+
+  if (!target) {
+    state.panel.webview.postMessage({ type: 'exportResult', status: 'cancelled' });
+    return;
+  }
+
+  try {
+    await vscode.workspace.fs.writeFile(target, Buffer.from(content, 'utf8'));
+    state.panel.webview.postMessage({
+      type: 'exportResult',
+      status: 'success',
+      name: fileNameFromUri(target)
+    });
+  } catch (error) {
+    state.panel.webview.postMessage({ type: 'exportResult', status: 'error' });
+    throw error;
+  }
+}
+
+function getWebviewContent(webview) {
+  const htmlPath = path.join(__dirname, 'webview', 'index.html');
+  let html = fs.readFileSync(htmlPath, 'utf8');
+  const nonce = getNonce();
+
+  const asset = (relativePath) => webview.asWebviewUri(
+    vscode.Uri.file(path.join(__dirname, relativePath))
+  ).toString();
+
+  html = html
+    .replace(/css\/theme\.css/g, asset('webview/css/theme.css'))
+    .replace(/css\/app\.css/g, asset('webview/css/app.css'))
+    .replace(/js\/csv-parser\.js/g, asset('webview/js/csv-parser.js'))
+    .replace(/js\/encoding\.js/g, asset('webview/js/encoding.js'))
+    .replace(/js\/filter\.js/g, asset('webview/js/filter.js'))
+    .replace(/js\/sort\.js/g, asset('webview/js/sort.js'))
+    .replace(/js\/exporter\.js/g, asset('webview/js/exporter.js'))
+    .replace(/js\/grid\.js/g, asset('webview/js/grid.js'))
+    .replace(/js\/i18n\.js/g, asset('webview/js/i18n.js'))
+    .replace(/js\/app\.js/g, asset('webview/js/app.js'))
+    .replace(/\.\.\/media\/icon\.svg/g, asset('media/icon.svg'));
+
+  html = html.replace(
+    '<head>',
+    `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};">`
+  );
+
+  html = html.replace(/<script src=/g, `<script nonce="${nonce}" src=`);
+  return html;
+}
+
+function getNonce() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let value = '';
+  for (let i = 0; i < 32; i++) {
+    value += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return value;
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

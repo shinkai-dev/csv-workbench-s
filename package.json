@@ -1,0 +1,79 @@
+{
+    "activationEvents": [
+        "onCommand:csvWorkbenchS.open"
+    ],
+    "bugs": {
+        "url": "https://github.com/shinkai-dev/csv-workbench-s/issues"
+    },
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": true
+        },
+        "virtualWorkspaces": {
+            "supported": true
+        }
+    },
+    "categories": [
+        "Other",
+        "Visualization"
+    ],
+    "contributes": {
+        "commands": [
+            {
+                "command": "csvWorkbenchS.open",
+                "icon": "$(table)",
+                "title": "%command.open%"
+            }
+        ],
+        "menus": {
+            "editor/context": [
+                {
+                    "command": "csvWorkbenchS.open",
+                    "group": "navigation@10",
+                    "when": "resourceExtname =~ /^\\.(csv|tsv)$/i"
+                }
+            ],
+            "editor/title/context": [
+                {
+                    "command": "csvWorkbenchS.open",
+                    "group": "navigation@10",
+                    "when": "resourceExtname =~ /^\\.(csv|tsv)$/i"
+                }
+            ],
+            "explorer/context": [
+                {
+                    "command": "csvWorkbenchS.open",
+                    "group": "navigation@10",
+                    "when": "resourceExtname =~ /^\\.(csv|tsv)$/i"
+                }
+            ]
+        }
+    },
+    "description": "View CSV and TSV files as a table in VS Code, with search, filters, sorting, temporary cell edits, and timestamped CSV export. Shift_JIS supported, fully offline.",
+    "displayName": "CSV Workbench S",
+    "engines": {
+        "vscode": "^1.90.0"
+    },
+    "homepage": "https://github.com/shinkai-dev/csv-workbench-s#readme",
+    "icon": "media/icon.png",
+    "keywords": [
+        "csv",
+        "tsv",
+        "table",
+        "viewer",
+        "shift_jis",
+        "offline"
+    ],
+    "license": "MIT",
+    "main": "./extension.js",
+    "name": "csv-workbench-s",
+    "publisher": "Shinkai",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/shinkai-dev/csv-workbench-s"
+    },
+    "scripts": {
+        "test": "node tests/core.test.js"
+    },
+    "version": "1.0.0"
+}

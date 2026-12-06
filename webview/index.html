@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CSV Workbench S</title>
+<link rel="icon" type="image/svg+xml" href="../media/icon.svg">
+<link rel="stylesheet" href="css/theme.css"><link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <section class="toolbar file-toolbar">
+    <strong id="fileName">読み込み中</strong>
+    <button id="reloadButton" type="button" title="ファイルから再読み込み">再読み込み</button>
+    <div class="toolbar-spacer"></div>
+    <label><span id="encodingLabel">文字コード</span> <select id="encodingSelect"><option value="auto">自動判定</option><option value="utf-8">UTF-8</option><option value="utf-8-bom">UTF-8 BOM</option><option value="shift_jis">Shift-JIS / CP932</option><option value="euc-jp">EUC-JP</option><option value="iso-2022-jp">ISO-2022-JP</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option><option value="windows-1252">Windows-1252</option></select></label>
+    <label><span id="delimiterLabel">区切り文字</span> <select id="delimiterSelect"><option value="auto">自動判定</option><option value=",">カンマ (,)</option><option value="\t">タブ (TSV)</option><option value=";">セミコロン (;)</option><option value="|">パイプ (|)</option></select></label>
+    <span id="fileState" class="muted file-state">ファイル未読み込み</span>
+    <button id="settingsButton" class="icon-button settings-toolbar-button" type="button" aria-haspopup="dialog" aria-controls="settingsModal" title="設定"><span aria-hidden="true">⚙</span> <span id="settingsLabel">設定</span></button>
+  </section>
+  <section class="toolbar data-toolbar">
+    <label class="search-box">⌕ <input id="globalSearch" type="search" placeholder="全体を検索..." aria-label="全体を検索"></label>
+    <label class="check-label"><input id="headerToggle" type="checkbox" checked> <span id="headerToggleLabel">先頭行をヘッダーとして扱う</span></label>
+    <div class="toolbar-spacer"></div>
+    <button id="clearFilters" type="button">フィルター解除</button><button id="clearSort" type="button">ソート解除</button><button id="exportButton" class="primary-button" type="button" disabled>エクスポート</button>
+  </section>
+  <section class="table-shell">
+    <div id="emptyState" class="empty-state"><div class="empty-icon">▤</div><h2 id="emptyTitle">CSV / TSV を読み込んでいます</h2><p id="emptyDescription">元ファイルは変更されません。外部への送信も行いません。</p><p class="hint" id="emptyHint">CSVとTSVに対応しています</p></div>
+    <div id="tableViewport" class="table-viewport" hidden><table id="dataTable"><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table></div>
+  </section>
+  <footer class="statusbar"><span id="statusRows">0 行</span><span id="statusColumns">0 列</span><span id="statusFiltered">表示 0 行</span><span id="statusModified">修正 0 セル</span><span class="status-spacer"></span><span id="statusSort">ソートなし</span></footer>
+</main>
+<div id="settingsBackdrop" class="modal-backdrop" hidden>
+  <section id="settingsModal" class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <header class="modal-header"><div><h2 id="settingsTitle">設定</h2><p id="settingsDescription">表示と言語に関する設定</p></div><button id="closeSettings" class="icon-button" type="button" aria-label="閉じる">×</button></header>
+    <div class="settings-content">
+      <div class="setting-row"><div><label for="languageSelect" id="languageSettingLabel">言語</label><small id="languageSettingHint">アプリの表示言語</small></div><select id="languageSelect"><option value="ja">日本語</option><option value="en">English</option></select></div>
+      <div class="setting-row"><div><label for="themeSelect" id="themeSettingLabel">テーマ</label><small id="themeSettingHint">画面の配色</small></div><select id="themeSelect"><option value="dark">ダーク</option><option value="light">ライト</option><option value="contrast">ハイコントラスト</option></select></div>
+      <div class="setting-row"><div><label for="fontSizeSelect" id="fontSettingLabel">文字サイズ</label><small id="fontSettingHint">テーブルや操作項目の文字サイズ</small></div><select id="fontSizeSelect"><option value="small">小</option><option value="medium">標準</option><option value="large">大</option></select></div>
+    </div>
+    <footer class="modal-footer"><span id="settingsSavedHint">設定はこのブラウザーに保存されます。</span><button id="doneSettings" class="primary-button" type="button">完了</button></footer>
+  </section>
+</div>
+<div id="exportBackdrop" class="modal-backdrop" hidden>
+  <section id="exportModal" class="settings-modal export-modal" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <header class="modal-header"><div><h2 id="exportTitle">エクスポート設定</h2><p id="exportDescription">出力形式とCSVの書式を指定します。</p></div><button id="closeExport" class="icon-button" type="button" aria-label="閉じる">×</button></header>
+    <div class="settings-content">
+      <div class="setting-row"><div><label for="exportFormat" id="exportFormatLabel">ファイル形式</label><small id="exportFormatHint">CSVまたはTSVを選択します。</small></div><select id="exportFormat"><option value="csv">CSV (.csv)</option><option value="tsv">TSV (.tsv)</option></select></div>
+      <div class="setting-row"><div><label for="exportQuote" id="exportQuoteLabel">ダブルクォーテーション</label><small id="exportQuoteHint">区切り文字や改行を含む値の扱いに影響します。</small></div><select id="exportQuote"><option value="minimal">必要な場合のみ（推奨）</option><option value="all">すべての項目を囲む</option><option value="none">使用しない</option></select></div>
+      <div class="setting-row"><div><label for="exportBom" id="exportBomLabel">文字コード</label><small id="exportBomHint">UTF-8で出力します。</small></div><label class="check-label"><input id="exportBom" type="checkbox" checked> <span id="exportBomText">BOMを付ける</span></label></div>
+      <div class="setting-row"><div><label for="exportNewline" id="exportNewlineLabel">改行コード</label></div><select id="exportNewline"><option value="crlf">CRLF（Windows）</option><option value="lf">LF（Unix）</option></select></div>
+      <p id="exportVisibleHint" class="export-visible-hint">検索・フィルター・ソート・一時修正を反映した、表示中の行を出力します。ファイル名にはタイムスタンプが付きます。</p><p id="exportWarning" class="export-warning">「使用しない」を選ぶと、区切り文字・改行・ダブルクォーテーションを含む値によっては、再読み込み時に列や行が崩れる場合があります。</p>
+    </div>
+    <footer class="modal-footer"><button id="cancelExport" type="button">キャンセル</button><button id="confirmExport" class="primary-button" type="button">保存</button></footer>
+  </section>
+</div>
+<div id="contextMenu" class="context-menu" hidden><button id="restoreCell" type="button">↶ 元の値に戻す</button></div>
+<div id="notice" class="notice" role="status" hidden></div>
+<script src="js/csv-parser.js"></script><script src="js/encoding.js"></script><script src="js/filter.js"></script><script src="js/sort.js"></script><script src="js/exporter.js"></script><script src="js/grid.js"></script><script src="js/i18n.js"></script><script src="js/app.js"></script>
+</body></html>

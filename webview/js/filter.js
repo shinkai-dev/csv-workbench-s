@@ -1,0 +1,7 @@
+(function(){
+ function textMatch(value,op,term){const v=String(value??'').toLocaleLowerCase(),t=String(term??'').toLocaleLowerCase();switch(op){case'eq':return v===t;case'ne':return v!==t;case'starts':return v.startsWith(t);case'ends':return v.endsWith(t);case'notContains':return !v.includes(t);default:return v.includes(t);}}
+ function numberMatch(value,op,a,b){const raw=String(value??'').trim();if(raw==='')return false;const n=Number(raw);if(!Number.isFinite(n))return false;const x=Number(a),y=Number(b);switch(op){case'eq':return n===x;case'ne':return n!==x;case'gt':return n>x;case'gte':return n>=x;case'lt':return n<x;case'lte':return n<=x;case'between':return n>=Math.min(x,y)&&n<=Math.max(x,y);default:return true;}}
+ function conditionMatch(v,c){if(!c)return true;const match=(op,a,b)=>c.kind==='number'?numberMatch(v,op,a,b):textMatch(v,op,a);const first=match(c.op1,c.val1,c.val1b);if(!c.second)return first;const second=match(c.op2,c.val2,c.val2b);return c.join==='or'?first||second:first&&second;}
+ function apply(rows,globalQuery,filters,getValue){const q=(globalQuery||'').toLocaleLowerCase();return rows.filter(r=>{if(q&&!r.some((_,c)=>String(getValue(r,c)).toLocaleLowerCase().includes(q)))return false;for(const [col,filter] of filters){const v=String(getValue(r,Number(col)));if(filter instanceof Set){if(!filter.has(v))return false;continue;}if(filter&&filter.selected instanceof Set&&!filter.selected.has(v))return false;if(filter&&filter.condition&&!conditionMatch(v,filter.condition))return false;}return true;});}
+ window.FilterUtil={apply};
+})();

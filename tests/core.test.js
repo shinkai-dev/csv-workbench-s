@@ -7,7 +7,6 @@ const vm = require('vm');
 const {
   isSupportedFileName,
   timestampedExportName,
-  escapeGlob,
   fileNameFromPath,
   isLargeFile,
   LARGE_FILE_BYTES,
@@ -237,8 +236,7 @@ check('manual tab delimiter option matches the app mapping', () => {
   assert.ok(app.includes("if (delimiter === '\\\\t') delimiter = '\\t';"));
 });
 
-check('host helpers handle glob names, percent names, and large files', () => {
-  assert.strictEqual(escapeGlob('data[1]*?.csv'), 'data[[]1[]][*][?].csv');
+check('host helpers handle percent names and large files', () => {
   assert.strictEqual(fileNameFromPath('/tmp/100%20.csv'), '100%20.csv');
   assert.strictEqual(isLargeFile(LARGE_FILE_BYTES), false);
   assert.strictEqual(isLargeFile(LARGE_FILE_BYTES + 1), true);
@@ -384,6 +382,24 @@ check('late Japanese and exact big integers', () => {
   const title = Array.from({ length: 12 }, (_, i) => 'title ' + i).join('\n') +
     '\nid;name\n001;Alice\n002;Bob\n';
   assert.strictEqual(CSVParser.detectDelimiter(title, ','), ';');
+});
+
+check('huge exponents compare without expansion', () => {
+  assert.ok(FilterUtil.compareNumbers('1e999999999', '2e999999999') < 0);
+  assert.ok(FilterUtil.compareNumbers('1e-999999999', '0') > 0);
+  assert.strictEqual(FilterUtil.compareNumbers('1.0e10', '10000000000'), 0);
+  const rows = ['1e999999999', '2', '1e-999999999'].map((v, i) => {
+    const r = [v]; r.__rid = i; return r;
+  });
+  assert.deepStrictEqual(
+    SortUtil.apply(rows, 0, 'asc', (r) => r[0]).map((r) => r[0]),
+    ['1e-999999999', '2', '1e999999999']
+  );
+});
+
+check('confirmReparse allowlist accepts the literal tab option value', () => {
+  const extension = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
+  assert.ok(extension.includes("['auto', ',', '\\t', ';', '|']"));
 });
 
 console.log(`\n${passed} tests passed`);

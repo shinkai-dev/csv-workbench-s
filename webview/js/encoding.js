@@ -29,10 +29,8 @@
       if (b === 0 && (a === 0x0a || a === 0x0d || a === 0x2c || a === 0x09)) leMarks++;
       if (a === 0 && (b === 0x0a || b === 0x0d || b === 0x2c || b === 0x09)) beMarks++;
     }
-    if (nulOdd >= 2 && nulOdd > nulEven * 4 &&
-        (nulOdd / pairs > 0.02 || nulOdd / pairs > 0.3)) return 'utf-16le';
-    if (nulEven >= 2 && nulEven > nulOdd * 4 &&
-        (nulEven / pairs > 0.02 || nulEven / pairs > 0.3)) return 'utf-16be';
+    if (nulOdd >= 2 && nulOdd > nulEven * 4 && nulOdd / pairs > 0.02) return 'utf-16le';
+    if (nulEven >= 2 && nulEven > nulOdd * 4 && nulEven / pairs > 0.02) return 'utf-16be';
     // Long Japanese lines have few NUL bytes, but line breaks and
     // delimiters still land on one side only.
     if (leMarks >= 2 && beMarks === 0 && nulOdd > nulEven) return 'utf-16le';
@@ -49,9 +47,13 @@
   }
 
   function label(encoding) {
-    return encoding === 'shift_jis' ? 'Shift_JIS / CP932' : encoding.toUpperCase();
+    if (encoding === 'shift_jis') return 'Shift_JIS / CP932';
+    if (encoding === 'windows-1252') return 'Windows-1252';
+    if (encoding === 'utf-8-bom') return 'UTF-8 BOM';
+    return encoding.toUpperCase();
   }
 
+  const COMMON_KANJI = new Set('日月火水木金土年時分秒円万億兆曜午前後今昨明週上下左右大小中高低長短新古多少強弱暗重軽早遅近遠広狭太細厚薄深浅暑寒冷暖熱涼忙暇便利不自由安全危険有名元気病院医者薬会社員仕事家庭学校先生友達族父母兄弟姉妹子供人男女住所電話番号質問題答間世界本東京阪都北海道九州沖縄国韓米英仏独伊西露印豪加伯墨亜欧山川田内外南春夏秋冬朝昼夜晩毎半佐藤鈴橋渡辺村林吉花郎一次三四五六七八十');
   function scoreDecoded(text) {
     let score = 0;
     for (const ch of text) {
@@ -61,7 +63,7 @@
       else if (code < 0x20 && ch !== '\t' && ch !== '\n' && ch !== '\r') score -= 5;
       else if ((code >= 0x3040 && code <= 0x30ff) ||
                (code >= 0x3400 && code <= 0x9fff) ||
-               (code >= 0xf900 && code <= 0xfaff)) score += 2;
+               (code >= 0xf900 && code <= 0xfaff)) score += COMMON_KANJI.has(ch) ? 5 : 2;
     }
     return score;
   }
@@ -74,7 +76,7 @@
     while (first < bytes.length && bytes[first] < 0x80) first++;
     let start = Math.max(0, first - 1024);
     const startNewline = bytes.lastIndexOf(0x0a, start);
-    if (startNewline >= 0) start = startNewline + 1;
+    if (startNewline >= 0 && start - startNewline <= 4096) start = startNewline + 1;
     let end = Math.min(bytes.length, start + 65536);
     if (end < bytes.length) {
       // Do not split a multibyte character at the sample boundary.
@@ -116,6 +118,18 @@
       }
     } catch (_) { /* keep Japanese candidates */ }
     if (eucSample !== null) {
+      const halfwidth = [...shiftJisSample].filter((ch) => {
+        const code = ch.codePointAt(0);
+        return code >= 0xff61 && code <= 0xff9f;
+      }).length;
+      const eucHasKana = /[\u3040-\u30ff]/.test(eucSample);
+      // Even-length Shift_JIS halfwidth kana decodes as clean EUC-JP
+      // kanji. A coherent halfwidth run with no kana on the EUC side
+      // is more likely to really be Shift_JIS.
+      const eucCommon = [...eucSample].filter((ch) => COMMON_KANJI.has(ch)).length;
+      if (halfwidth >= 6 && !eucHasKana && eucCommon < 3 && ![...sample].some((b) => b >= 0xe0)) {
+        return { text: new TextDecoder('shift_jis').decode(bytes), encoding: 'Shift_JIS / CP932' };
+      }
       const replacements = eucSample.split('\uFFFD').length - 1;
       // A clean EUC-JP decode wins. A few replacement chars are allowed
       // only with a large score margin, so Shift_JIS halfwidth kana
@@ -154,7 +168,7 @@
     try {
       return withReplacementFlag({
         text: new TextDecoder(encoding).decode(bytes),
-        encoding: label(encoding)
+        encoding: label(choice === 'utf-8-bom' ? choice : encoding)
       });
     } catch (_) {
       const ja = typeof document !== 'undefined' && document.documentElement.lang === 'ja';

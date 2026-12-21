@@ -423,7 +423,9 @@ async function exportFile(state, message) {
   const fileName = timestampedExportName(state.fileName, format, new Date());
   const dir = path.posix.dirname(state.uri.path);
   const defaultUri = state.uri.with({
-    path: path.posix.join(dir === '.' ? '/' : dir, fileName)
+    path: path.posix.join(dir === '.' ? '/' : dir, fileName),
+    query: '',
+    fragment: ''
   });
 
   const target = await vscode.window.showSaveDialog({

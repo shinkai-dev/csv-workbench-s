@@ -107,7 +107,7 @@
           if (lines >= 12) break;
         }
       }
-      if (count > 0 || counts.length === 0) counts.push(count);
+      if ((count > 0 && limit >= text.length) || counts.length === 0) counts.push(count);
       const avg = counts.reduce((a, b) => a + b, 0) / counts.length;
       if (avg === 0) continue;
       const variance = counts.reduce((a, b) => a + Math.abs(b - avg), 0) / counts.length;

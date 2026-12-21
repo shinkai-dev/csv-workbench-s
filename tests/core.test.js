@@ -216,10 +216,11 @@ check('export defaults use quote-all when text fields are quoted', () => {
   );
 });
 
-check('export defaults detect quotes after spaces', () => {
+check('export defaults match the parser for quotes after spaces', () => {
+  eq(CSVParser.parseCSV('id, "name"\n1, "Alice"', ','), [['id', ' "name"'], ['1', ' "Alice"']]);
   eq(
-    Exporter.detectDefaults('"id", "name"\n"001", "Alice"', ',', { hasBom: false }),
-    { format: 'csv', quoteMode: 'all', bom: false, newline: 'lf' }
+    Exporter.detectDefaults('id, "name"\n1, "Alice"', ',', { hasBom: false }),
+    { format: 'csv', quoteMode: 'none', bom: false, newline: 'lf' }
   );
 });
 
@@ -262,6 +263,127 @@ check('overwrite guard compares case and file identity', () => {
   );
   assert.strictEqual(sameFileIdentity({ dev: 1, ino: 2 }, { dev: 1, ino: 2 }), true);
   assert.strictEqual(sameFileIdentity({ dev: 1, ino: 2 }, { dev: 1, ino: 3 }), false);
+});
+
+check('tab extension wins over thousands separators in a TSV', () => {
+  const rows = ['id\tamount\ttotal'];
+  for (let i = 0; i < 12; i++) rows.push(`00${i}\t1,234,567\t2,345,678`);
+  assert.strictEqual(CSVParser.detectDelimiter(rows.join('\n'), '\t'), '\t');
+});
+
+check('keeps a final empty field without a trailing newline', () => {
+  eq(CSVParser.parseCSV('x\n""', ','), [['x'], ['']]);
+  eq(CSVParser.parseCSV('""', ','), [['']]);
+  eq(CSVParser.parseCSV('', ','), []);
+});
+
+check('rejects characters after a closing quote', () => {
+  assert.throws(() => CSVParser.parseCSV('id,name\n1,"Alice"unexpected', ','), /閉じ引用符/);
+});
+
+check('export defaults count quoted empty fields', () => {
+  eq(
+    Exporter.detectDefaults('""\n""', ',', { hasBom: false }),
+    { format: 'csv', quoteMode: 'all', bom: false, newline: 'lf' }
+  );
+});
+
+check('auto-detects EUC-JP, ISO-2022-JP, and UTF-16 without BOM', () => {
+  const expected = 'id,名前,金額\n001,山田太郎,1200\n002,佐藤花子,3400\n';
+  const samples = [
+    ['EUC-JP', [105,100,44,204,190,193,176,44,182,226,179,219,10,48,48,49,44,187,179,197,196,194,192,207,186,44,49,50,48,48,10,48,48,50,44,186,180,198,163,178,214,187,210,44,51,52,48,48,10]],
+    ['ISO-2022-JP', [105,100,44,27,36,66,76,62,65,48,27,40,66,44,27,36,66,54,98,51,91,27,40,66,10,48,48,49,44,27,36,66,59,51,69,68,66,64,79,58,27,40,66,44,49,50,48,48,10,48,48,50,44,27,36,66,58,52,70,35,50,86,59,82,27,40,66,44,51,52,48,48,10]],
+    ['UTF-16LE', [105,0,100,0,44,0,13,84,77,82,44,0,209,145,77,152,10,0,48,0,48,0,49,0,44,0,113,92,48,117,42,89,206,144,44,0,49,0,50,0,48,0,48,0,10,0,48,0,48,0,50,0,44,0,80,79,228,133,177,130,80,91,44,0,51,0,52,0,48,0,48,0,10,0]],
+    ['UTF-16BE', [0,105,0,100,0,44,84,13,82,77,0,44,145,209,152,77,0,10,0,48,0,48,0,49,0,44,92,113,117,48,89,42,144,206,0,44,0,49,0,50,0,48,0,48,0,10,0,48,0,48,0,50,0,44,79,80,133,228,130,177,91,80,0,44,0,51,0,52,0,48,0,48,0,10]]
+  ];
+  for (const [encoding, bytes] of samples) {
+    const decoded = EncodingUtil.decode(new Uint8Array(bytes).buffer, 'auto');
+    assert.strictEqual(decoded.encoding, encoding);
+    assert.strictEqual(decoded.text, expected);
+    assert.strictEqual(decoded.hasReplacement, false);
+  }
+  const shiftJis = [105,100,44,150,188,145,79,44,139,224,138,122,10,48,48,49,44,142,82,147,99,145,190,152,89,44,49,50,48,48,10,48,48,50,44,141,178,147,161,137,212,142,113,44,51,52,48,48,10];
+  const decoded = EncodingUtil.decode(new Uint8Array(shiftJis).buffer, 'auto');
+  assert.strictEqual(decoded.encoding, 'Shift_JIS / CP932');
+  assert.strictEqual(decoded.text, expected);
+});
+
+check('mixed column sort uses one comparison rule', () => {
+  const rows = [['1e1'], ['9'], ['1z']].map((row, i) => { row.__rid = i; return row; });
+  eq(SortUtil.apply(rows, 0, 'asc', (row, col) => row[col]).map((row) => row[0]), ['1e1', '1z', '9']);
+  const numeric = [['10'], ['9'], ['']].map((row, i) => { row.__rid = i; return row; });
+  eq(SortUtil.apply(numeric, 0, 'asc', (row, col) => row[col]).map((row) => row[0]), ['9', '10', '']);
+});
+
+check('host watches recreated files and restores panels', () => {
+  const extension = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'webview', 'js', 'app.js'), 'utf8');
+  assert.ok(extension.includes('watcher.onDidCreate'));
+  assert.ok(extension.includes('registerWebviewPanelSerializer'));
+  assert.ok(app.includes('vscode.setState'));
+  assert.ok(app.includes('if (loaded && data.reload && !lastReplacementWarning)'));
+  assert.ok(extension.includes("'loadFailed'"));
+});
+
+
+check('ragged comma rows win over semicolons in values', () => {
+  const rows = ['id,name,note,extra,more'];
+  for (let i = 0; i < 10; i++) {
+    rows.push(i % 2 ? `${i},Alice,hello;world` : `${i},Alice,hello;world,x,y`);
+  }
+  assert.strictEqual(CSVParser.detectDelimiter(rows.join('\n'), ','), ',');
+});
+
+check('spaces after a closing quote stay in the value', () => {
+  eq(CSVParser.parseCSV('"a" ,b\n"1" ,2', ','), [['a ', 'b'], ['1 ', '2']]);
+  assert.throws(() => CSVParser.parseCSV('"a" x,b', ','), /閉じ引用符/);
+});
+
+check('escape bytes inside UTF-8 do not trigger ISO-2022-JP', () => {
+  const head = new TextEncoder().encode('id,name,note\n001,');
+  const name = new TextEncoder().encode('山田');
+  const bytes = new Uint8Array([...head, ...name, 44, 0x1b, 0x24, 0x42, 10]);
+  const decoded = EncodingUtil.decode(bytes.buffer, 'auto');
+  assert.strictEqual(decoded.encoding, 'UTF-8');
+  assert.ok(decoded.text.includes('山田'));
+});
+
+check('Shift_JIS halfwidth kana is not read as EUC-JP', () => {
+  const bytes = new Uint8Array([105,100,44,110,97,109,101,10,48,48,49,44,177,178,179,180,181,10,48,48,50,44,182,183,184,185,186,10]);
+  const decoded = EncodingUtil.decode(bytes.buffer, 'auto');
+  assert.strictEqual(decoded.encoding, 'Shift_JIS / CP932');
+});
+
+
+check('large EUC-JP detection survives the sample boundary', () => {
+  const head = [105,100,44,204,190,193,176,10,120,120,120,120,120,44,187,179,197,196,194,192,207,186,10];
+  const row = [48,48,49,44,187,179,197,196,194,192,207,186,44,49,50,48,48,10];
+  const bytes = new Uint8Array(head.length + row.length * 6000);
+  bytes.set(head, 0);
+  for (let i = 0; i < 6000; i++) bytes.set(row, head.length + i * row.length);
+  const decoded = EncodingUtil.decode(bytes.buffer, 'auto');
+  assert.strictEqual(decoded.encoding, 'EUC-JP');
+  assert.strictEqual(decoded.hasReplacement, false);
+});
+
+
+check('i18n keys match between ja and en', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'webview/js/i18n.js'), 'utf8');
+  const ja = src.split('ja:{')[1].split('},\n  en:{')[0];
+  const en = src.split('en:{')[1];
+  const keys = (b) => [...b.matchAll(/(\w+):'/g)].map((m) => m[1]).sort();
+  assert.deepStrictEqual(keys(ja), keys(en));
+});
+
+check('late Japanese and exact big integers', () => {
+  const rows = ['9007199254740993', '9007199254740992'].map((v, i) => {
+    const r = [v]; r.__rid = i; return r;
+  });
+  const sorted = SortUtil.apply(rows, 0, 'asc', (r) => r[0]).map((r) => r[0]);
+  assert.deepStrictEqual(sorted, ['9007199254740992', '9007199254740993']);
+  const title = Array.from({ length: 12 }, (_, i) => 'title ' + i).join('\n') +
+    '\nid;name\n001;Alice\n002;Bob\n';
+  assert.strictEqual(CSVParser.detectDelimiter(title, ','), ';');
 });
 
 console.log(`\n${passed} tests passed`);

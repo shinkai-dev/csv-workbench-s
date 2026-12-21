@@ -18,16 +18,16 @@
     <button id="settingsButton" class="icon-button settings-toolbar-button" type="button" aria-haspopup="dialog" aria-controls="settingsModal" title="設定"><span aria-hidden="true">⚙</span> <span id="settingsLabel">設定</span></button>
   </section>
   <section class="toolbar data-toolbar">
-    <label class="search-box">⌕ <input id="globalSearch" type="search" placeholder="全体を検索..." aria-label="全体を検索"></label>
+    <label class="search-box"><span aria-hidden="true">⌕</span> <input id="globalSearch" type="search" placeholder="全体を検索..." aria-label="全体を検索"></label>
     <label class="check-label"><input id="headerToggle" type="checkbox" checked> <span id="headerToggleLabel">先頭行をヘッダーとして扱う</span></label>
     <div class="toolbar-spacer"></div>
     <button id="clearFilters" type="button">フィルター解除</button><button id="clearSort" type="button">ソート解除</button><button id="exportButton" class="primary-button" type="button" disabled>エクスポート</button>
   </section>
   <section class="table-shell">
-    <div id="emptyState" class="empty-state"><div class="empty-icon">▤</div><h2 id="emptyTitle">CSV / TSV を読み込んでいます</h2><p id="emptyDescription">元ファイルは変更されません。外部への送信も行いません。</p><p class="hint" id="emptyHint">CSVとTSVに対応しています</p></div>
+    <div id="emptyState" class="empty-state"><div class="empty-icon" aria-hidden="true">▤</div><h2 id="emptyTitle">CSV / TSV を読み込んでいます</h2><p id="emptyDescription">元ファイルは変更されません。外部への送信も行いません。</p><p class="hint" id="emptyHint">CSVとTSVに対応しています</p></div>
     <div id="tableViewport" class="table-viewport" hidden><table id="dataTable"><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table></div>
   </section>
-  <footer class="statusbar"><span id="statusRows">0 行</span><span id="statusColumns">0 列</span><span id="statusFiltered">表示 0 行</span><span id="statusModified">修正 0 セル</span><span class="status-spacer"></span><span id="statusSort">ソートなし</span></footer>
+  <footer class="statusbar"><span id="statusRows">0 行</span><span id="statusColumns">0 列</span><span id="statusFiltered" aria-live="polite">表示 0 行</span><span id="statusModified">修正 0 セル</span><span class="status-spacer"></span><span id="statusSort">ソートなし</span></footer>
 </main>
 <div id="settingsBackdrop" class="modal-backdrop" hidden>
   <section id="settingsModal" class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">

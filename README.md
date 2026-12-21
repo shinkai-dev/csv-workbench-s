@@ -21,7 +21,7 @@ Open a CSV or TSV file as a table, then search, filter, and sort the rows you ne
 - Treat the first row as headers or as data
 - Resize columns and wrap long cell text
 - Keep values as text, so leading zeros and date-like values are not converted
-- Render large files in chunks while scrolling
+- Render rows in chunks while scrolling (the file itself is loaded into memory, with a warning above 50 MB)
 
 ### Search, Filtering, and Sorting
 
@@ -34,10 +34,10 @@ Open a CSV or TSV file as a table, then search, filter, and sort the rows you ne
 
 ### Encoding and Delimiters
 
-- Detect Shift_JIS files automatically when the bytes are not valid UTF-8
+- Detect Shift_JIS, EUC-JP, ISO-2022-JP, and UTF-16 without a BOM automatically, with manual selection as a fallback
 - Select UTF-8, UTF-8 BOM, Shift_JIS / CP932, EUC-JP, ISO-2022-JP, UTF-16 LE/BE, or Windows-1252 manually
 - Support comma, tab, semicolon, and pipe delimiters
-- Reload the table when the original file changes
+- Notify when the original file changes, with manual reload
 
 ### Temporary Edits and Export
 
@@ -74,7 +74,7 @@ Open a CSV or TSV file as a table, then search, filter, and sort the rows you ne
 ### From the Editor Tab
 
 1. Open a CSV or TSV file in VS Code.
-2. Right-click the file's editor tab.
+2. Right-click the file's editor tab or inside the editor.
 3. Select `CSV Workbench S: Open as Table`.
 
 ### From the Command Palette

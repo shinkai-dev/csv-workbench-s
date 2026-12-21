@@ -6,15 +6,32 @@
   let searchTimer = null;
   let lastEncoding = 'auto';
   let lastDelimiter = 'auto';
+  let hasLoaded = false;
+  let loadFailed = false;
+  let retryBuffer = null;
+  let retryName = '';
+  let lastLoadError = '';
+  let lastReplacementWarning = false;
+  let appliedSearch = '';
   const defaults = { language: 'ja', theme: 'dark', fontSize: 'medium' };
   let settings = { ...defaults };
 
-  function message(text) {
+  function message(text, persistent) {
     const notice = $('notice');
+    if (!persistent && notice.dataset.persistent === 'true') return;
     notice.textContent = text;
     notice.hidden = false;
-    clearTimeout(message.timer);
-    message.timer = setTimeout(() => { notice.hidden = true; }, 4200);
+    notice.dataset.persistent = persistent ? 'true' : '';
+    clearTimeout(notice._noticeTimer);
+    if (!persistent) {
+      notice._noticeTimer = setTimeout(() => { notice.hidden = true; }, 4200);
+    }
+  }
+  function hideMessage() {
+    const notice = $('notice');
+    clearTimeout(notice._noticeTimer);
+    notice.dataset.persistent = '';
+    notice.hidden = true;
   }
   function saveSettings() {
     if (vscode) vscode.postMessage({ type: 'saveSettings', settings });
@@ -78,42 +95,83 @@
     $('fontSizeSelect').options[0].text = ja ? '小' : 'Small';
     $('fontSizeSelect').options[1].text = ja ? '標準' : 'Medium';
     $('fontSizeSelect').options[2].text = ja ? '大' : 'Large';
+    if (loadFailed && !hasLoaded) {
+      $('emptyTitle').textContent = t('loadFailed');
+      $('emptyDescription').textContent = lastLoadError;
+      $('fileState').textContent = t('loadFailed');
+    } else if (loadFailed && hasLoaded) {
+      message(t('staleData') + ' (' + lastLoadError + ')', true);
+    }
   }
-  function preferredDelimiter() {
-    return /\.tsv$/i.test(currentName) ? '\t' : ',';
+  function preferredDelimiter(name) {
+    return /\.tsv$/i.test(name || currentName) ? '\t' : ',';
   }
-  function parseFile() {
-    if (!currentBuffer) return;
+  function parseFile(candidateBuffer, candidateName) {
+    const buffer = candidateBuffer || retryBuffer || currentBuffer;
+    const name = candidateName || retryName || currentName;
+    if (!buffer) return false;
     try {
-      const decoded = EncodingUtil.decode(currentBuffer, $('encodingSelect').value);
+      const decoded = EncodingUtil.decode(buffer, $('encodingSelect').value);
       let delimiter = $('delimiterSelect').value;
-      if (delimiter === 'auto') delimiter = CSVParser.detectDelimiter(decoded.text, preferredDelimiter());
+      if (delimiter === 'auto') delimiter = CSVParser.detectDelimiter(decoded.text, preferredDelimiter(name));
       if (delimiter === '\\t') delimiter = '\t';
       const parsed = CSVParser.parseCSV(decoded.text, delimiter);
       if (!parsed.length) throw new Error(I18n.t('noData'));
-      GridApp.load(parsed, currentName, decoded.encoding, delimiter);
-      applyExportDefaults(decoded.text, delimiter);
+      GridApp.load(parsed, name, decoded.encoding, delimiter);
+      applyExportDefaults(decoded.text, delimiter, buffer);
+      currentBuffer = buffer;
+      currentName = name;
       lastEncoding = $('encodingSelect').value;
       lastDelimiter = $('delimiterSelect').value;
       $('fileState').dataset.loaded = 'true';
+      hasLoaded = true;
+      loadFailed = false;
+      retryBuffer = null;
+      retryName = '';
+      appliedSearch = '';
+      hideMessage();
+      lastReplacementWarning = Boolean(decoded.hasReplacement);
+      if (lastReplacementWarning) message(I18n.t('replacementWarning'));
+      return true;
     } catch (error) {
-      message(error.message || String(error));
+      markLoadFailed(error.message || String(error), name);
+      return false;
     }
   }
-  function sourceHasBom() {
-    if (!currentBuffer) return false;
-    const bytes = new Uint8Array(currentBuffer);
+  function markLoadFailed(detail, name) {
+    loadFailed = true;
+    lastLoadError = detail;
+    $('exportButton').disabled = true;
+    if (hasLoaded) {
+      message(I18n.t('staleData') + ' (' + detail + ')', true);
+    } else {
+      $('fileName').textContent = name || currentName || I18n.t('loadFailed');
+      $('fileState').textContent = I18n.t('loadFailed');
+      $('emptyTitle').textContent = I18n.t('loadFailed');
+      $('emptyDescription').textContent = detail;
+      $('emptyState').hidden = false;
+      message(detail, true);
+    }
+  }
+  function sourceHasBom(buffer) {
+    if (!buffer) return false;
+    const bytes = new Uint8Array(buffer);
     return (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) ||
       (bytes[0] === 0xff && bytes[1] === 0xfe) ||
       (bytes[0] === 0xfe && bytes[1] === 0xff);
   }
-  function applyExportDefaults(text, delimiter) {
-    const defaults = Exporter.detectDefaults(text, delimiter, { hasBom: sourceHasBom() });
-    $('exportFormat').value = defaults.format;
-    $('exportQuote').value = defaults.quoteMode;
-    $('exportBom').checked = defaults.bom;
-    $('exportNewline').value = defaults.newline;
-    $('exportWarning').hidden = defaults.quoteMode !== 'none';
+  const exportTouched = new Set();
+  ['exportFormat', 'exportQuote', 'exportBom', 'exportNewline'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('change', () => exportTouched.add(id));
+  });
+  function applyExportDefaults(text, delimiter, buffer) {
+    const defaults = Exporter.detectDefaults(text, delimiter, { hasBom: sourceHasBom(buffer) });
+    if (!exportTouched.has('exportFormat')) $('exportFormat').value = defaults.format;
+    if (!exportTouched.has('exportQuote')) $('exportQuote').value = defaults.quoteMode;
+    if (!exportTouched.has('exportBom')) $('exportBom').checked = defaults.bom;
+    if (!exportTouched.has('exportNewline')) $('exportNewline').value = defaults.newline;
+    $('exportWarning').hidden = $('exportQuote').value !== 'none';
   }
   function base64ToBuffer(base64) {
     const binary = atob(base64);
@@ -128,10 +186,19 @@
         settings = { ...defaults, ...data.settings };
         applySettings(false);
       }
-      currentName = data.name || 'data.csv';
-      currentBuffer = base64ToBuffer(data.base64 || '');
-      parseFile();
-      if (data.reload) message(I18n.t('reloaded'));
+      clearTimeout(searchTimer);
+      searchTimer = null;
+      if (vscode && data.uri) vscode.setState({ uri: data.uri, name: data.name || '' });
+      retryBuffer = base64ToBuffer(data.base64 || '');
+      retryName = data.name || 'data.csv';
+      const loaded = parseFile(retryBuffer, retryName);
+      if (loaded && data.reload && !lastReplacementWarning) message(I18n.t('reloaded'));
+      return;
+    }
+    if (data.type === 'loadFailed') {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+      markLoadFailed(data.message || I18n.t('loadFailed'), data.name);
       return;
     }
     if (data.type === 'confirmReparseResult') {
@@ -145,8 +212,8 @@
       }
       return;
     }
-    if (data.type === 'fileChanged') { message(I18n.t('fileChanged')); return; }
-    if (data.type === 'fileDeleted') { message(I18n.t('fileDeleted')); return; }
+    if (data.type === 'fileChanged') { GridApp.setFileChanged(); message(I18n.t('fileChanged')); return; }
+    if (data.type === 'fileDeleted') { GridApp.setFileDeleted(); message(I18n.t('fileDeleted')); return; }
     if (data.type === 'exportResult') {
       if (data.status === 'success') message(I18n.t('savedFile') + (data.name ? ' ' + data.name : ''));
       else if (data.status === 'blocked') message(I18n.t('exportBlocked'));
@@ -177,15 +244,29 @@
   $('globalSearch').addEventListener('input', (event) => {
     clearTimeout(searchTimer);
     const value = event.target.value;
-    searchTimer = setTimeout(() => GridApp.setSearch(value), 120);
+    searchTimer = setTimeout(() => { appliedSearch = value; GridApp.setSearch(value); }, 120);
   });
   $('clearFilters').addEventListener('click', () => {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    appliedSearch = '';
     $('globalSearch').value = '';
     GridApp.clearFilters();
   });
+  function flushSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    const value = $('globalSearch').value;
+    if (value !== appliedSearch) {
+      appliedSearch = value;
+      GridApp.setSearch(value);
+    }
+  }
   $('clearSort').addEventListener('click', () => GridApp.clearSort());
   $('exportButton').addEventListener('click', () => {
-    if (!GridApp.exportRows().length) { message(I18n.t('nothingToExport')); return; }
+    if (loadFailed) { message(I18n.t('staleData'), true); return; }
+    flushSearch();
+    if (!GridApp.visibleCount()) { message(I18n.t('nothingToExport')); return; }
     openExport();
   });
   function openExport() { $('exportBackdrop').hidden = false; $('closeExport').focus(); }
@@ -200,6 +281,8 @@
   });
   $('confirmExport').addEventListener('click', () => {
     try {
+      if (loadFailed) { message(I18n.t('staleData'), true); closeExport(); return; }
+      flushSearch();
       const rows = GridApp.exportRows();
       if (!rows.length) { message(I18n.t('nothingToExport')); closeExport(); return; }
       const format = $('exportFormat').value;

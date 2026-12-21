@@ -40,7 +40,7 @@
     let pendingField = source.length > 0;
 
     function endField() {
-      if (fieldText !== '') {
+      if (fieldText !== '' || fieldQuoted) {
         totalFields++;
         if (fieldQuoted) {
           quotedFields++;
@@ -68,10 +68,9 @@
         continue;
       }
 
-      if (c === '"' && fieldText.trim() === '') {
+      if (c === '"' && fieldText === '' && !fieldQuoted) {
         inQuotes = true;
         fieldQuoted = true;
-        fieldText = '';
         pendingField = true;
       } else if (c === delimiter) {
         endField();

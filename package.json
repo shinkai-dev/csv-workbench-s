@@ -1,6 +1,7 @@
 {
     "activationEvents": [
-        "onCommand:csvWorkbenchS.open"
+        "onCommand:csvWorkbenchS.open",
+        "onWebviewPanel:csvWorkbenchS"
     ],
     "bugs": {
         "url": "https://github.com/shinkai-dev/csv-workbench-s/issues"
@@ -49,7 +50,7 @@
             ]
         }
     },
-    "description": "View CSV and TSV files as a table in VS Code, with search, filters, sorting, temporary cell edits, and timestamped CSV export. Shift_JIS supported, fully offline.",
+    "description": "View CSV and TSV files as a table in VS Code, with search, filters, sorting, temporary cell edits, and timestamped CSV export. Shift_JIS, EUC-JP, ISO-2022-JP and UTF-16 supported, fully offline.",
     "displayName": "CSV Workbench S",
     "engines": {
         "vscode": "^1.90.0"
@@ -62,6 +63,10 @@
         "table",
         "viewer",
         "shift_jis",
+        "euc-jp",
+        "utf-16",
+        "filter",
+        "export",
         "offline"
     ],
     "license": "MIT",
@@ -75,5 +80,5 @@
     "scripts": {
         "test": "node tests/core.test.js"
     },
-    "version": "1.0.0"
+    "version": "1.0.1"
 }

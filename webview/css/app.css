@@ -64,3 +64,9 @@
 .export-visible-hint{margin:4px 22px 0;color:var(--muted);font-size:12px;line-height:1.6;}
 .cell-editor{resize:vertical;min-height:34px;font:inherit;}
 #reloadButton{white-space:nowrap;flex:none;}
+
+/* Review fixes: focus visibility, narrow state, popup width, status */
+.search-box:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.filter-pop{width:min(320px,calc(100vw - 16px))}
+#statusSort{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:900px){.file-state.alert{display:inline;color:var(--accent);font-weight:650}}

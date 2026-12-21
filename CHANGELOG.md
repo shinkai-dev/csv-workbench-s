@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Improved encoding and delimiter detection, reload and export reliability, and panel restoration after a window reload
+
 ## 1.0.0
 
 - Initial release

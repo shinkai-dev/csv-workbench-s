@@ -7,7 +7,6 @@ const path = require('path');
 const {
   isSupportedFileName,
   timestampedExportName,
-  escapeGlob,
   fileNameFromPath,
   isLargeFile,
   normalizeUriForCompare,
@@ -16,6 +15,8 @@ const {
 
 const SETTINGS_KEY = 'csvWorkbenchS.settings';
 const panels = new Map();
+const opening = new Map();
+const SUPPORTED_SCHEMES = new Set(['file', 'vscode-remote']);
 let extensionContext;
 
 const MESSAGES = {
@@ -98,6 +99,40 @@ function activate(context) {
       }
     })
   );
+  context.subscriptions.push(
+    vscode.window.registerWebviewPanelSerializer('csvWorkbenchS', {
+      async deserializeWebviewPanel(panel, state) {
+        try {
+          if (!state || typeof state.uri !== 'string') throw new Error(t('unsupported'));
+          const uri = vscode.Uri.parse(state.uri);
+          if (!SUPPORTED_SCHEMES.has(uri.scheme) || !isSupportedFileName(uri.path)) {
+            throw new Error(t('unsupported'));
+          }
+          const existing = panels.get(uri.toString());
+          if (existing && existing.panel !== panel) {
+            panel.dispose();
+            existing.panel.reveal(vscode.ViewColumn.Active);
+            return;
+          }
+          const stat = await vscode.workspace.fs.stat(uri);
+          if (!(stat.type & vscode.FileType.File)) throw new Error(t('notFile'));
+          if (!(await confirmLargeFile(stat.size))) {
+            panel.dispose();
+            return;
+          }
+          const fileName = fileNameFromUri(uri) || 'data.csv';
+          panel.title = fileName;
+          const restored = setupPanel(panel, uri, fileName);
+          await loadFile(restored, false);
+        } catch (error) {
+          panel.dispose();
+          vscode.window.showErrorMessage(
+            `CSV Workbench S: ${error && error.message ? error.message : error}`
+          );
+        }
+      }
+    })
+  );
 }
 
 async function resolveTargetUri(resource) {
@@ -125,6 +160,25 @@ async function openPanel(uri) {
     existing.panel.reveal(vscode.ViewColumn.Active);
     return;
   }
+  if (opening.has(key)) {
+    await opening.get(key);
+    const opened = panels.get(key);
+    if (opened) opened.panel.reveal(vscode.ViewColumn.Active);
+    return;
+  }
+  const task = openPanelNow(uri);
+  opening.set(key, task);
+  try {
+    await task;
+  } finally {
+    opening.delete(key);
+  }
+}
+
+async function openPanelNow(uri) {
+  if (!SUPPORTED_SCHEMES.has(uri.scheme)) {
+    throw new Error(t('unsupported'));
+  }
 
   const stat = await vscode.workspace.fs.stat(uri);
   if (!(stat.type & vscode.FileType.File)) {
@@ -150,6 +204,19 @@ async function openPanel(uri) {
     }
   );
 
+  const state = setupPanel(panel, uri, fileName);
+  await loadFile(state, false);
+}
+
+function setupPanel(panel, uri, fileName) {
+  const key = uri.toString();
+  panel.webview.options = {
+    enableScripts: true,
+    localResourceRoots: [
+      vscode.Uri.file(path.join(__dirname, 'webview')),
+      vscode.Uri.file(path.join(__dirname, 'media'))
+    ]
+  };
   const state = {
     uri,
     fileName,
@@ -164,7 +231,7 @@ async function openPanel(uri) {
 
   panel.onDidDispose(() => {
     if (state.watcher) state.watcher.dispose();
-    panels.delete(key);
+    if (panels.get(key) === state) panels.delete(key);
   });
 
   panel.webview.onDidReceiveMessage(async (message) => {
@@ -177,8 +244,12 @@ async function openPanel(uri) {
     }
   });
 
-  watchFile(state);
-  await loadFile(state, false);
+  try {
+    watchFile(state);
+  } catch (_) {
+    state.watcher = null;
+  }
+  return state;
 }
 
 function fileNameFromUri(uri) {
@@ -187,43 +258,73 @@ function fileNameFromUri(uri) {
 
 function watchFile(state) {
   const dir = path.posix.dirname(state.uri.path);
+  // Watch the parent directory and filter by URI, so file names with
+  // glob characters such as [ ] { } cannot silently disable watching.
   const pattern = new vscode.RelativePattern(
     state.uri.with({ path: dir === '.' ? '/' : dir }),
-    escapeGlob(state.fileName)
+    '*'
   );
   const watcher = vscode.workspace.createFileSystemWatcher(pattern);
-  watcher.onDidChange(() => {
-    state.panel.webview.postMessage({ type: 'fileChanged' });
+  const targetKey = normalizeUriForCompare(
+    state.uri.with({ query: '', fragment: '' }).toString()
+  );
+  const isTarget = (uri) => !uri || normalizeUriForCompare(
+    uri.with({ query: '', fragment: '' }).toString()
+  ) === targetKey;
+  watcher.onDidChange((uri) => {
+    if (isTarget(uri)) state.panel.webview.postMessage({ type: 'fileChanged' });
   });
-  watcher.onDidDelete(() => {
-    state.panel.webview.postMessage({ type: 'fileDeleted' });
+  watcher.onDidCreate((uri) => {
+    if (isTarget(uri)) state.panel.webview.postMessage({ type: 'fileChanged' });
+  });
+  watcher.onDidDelete((uri) => {
+    if (isTarget(uri)) state.panel.webview.postMessage({ type: 'fileDeleted' });
   });
   state.watcher = watcher;
 }
 
 async function loadFile(state, isReload, language) {
-  if (isReload) {
-    const stat = await vscode.workspace.fs.stat(state.uri);
-    if (!(await confirmLargeFile(stat.size, language))) return;
+  let message;
+  try {
+    if (isReload) {
+      const stat = await vscode.workspace.fs.stat(state.uri);
+      if (!(await confirmLargeFile(stat.size, language))) return false;
+    }
+    const bytes = await vscode.workspace.fs.readFile(state.uri);
+    message = {
+      type: 'loadFile',
+      name: state.fileName,
+      uri: state.uri.toString(),
+      base64: Buffer.from(bytes).toString('base64'),
+      settings: getSettings(),
+      reload: Boolean(isReload)
+    };
+  } catch (error) {
+    message = {
+      type: 'loadFailed',
+      name: state.fileName,
+      uri: state.uri.toString(),
+      message: error && error.message ? error.message : String(error),
+      reload: Boolean(isReload)
+    };
   }
-  const bytes = await vscode.workspace.fs.readFile(state.uri);
-  const message = {
-    type: 'loadFile',
-    name: state.fileName,
-    base64: Buffer.from(bytes).toString('base64'),
-    settings: getSettings(),
-    reload: Boolean(isReload)
-  };
   if (state.ready) {
     state.panel.webview.postMessage(message);
   } else {
     state.pendingLoad = message;
   }
+  return message.type === 'loadFile';
 }
 
 function getSettings() {
   const saved = extensionContext.globalState.get(SETTINGS_KEY);
-  if (saved && typeof saved === 'object') return saved;
+  if (saved && typeof saved === 'object') {
+    return {
+      language: saved.language === 'en' ? 'en' : 'ja',
+      theme: ['dark', 'light', 'contrast'].includes(saved.theme) ? saved.theme : 'dark',
+      fontSize: ['small', 'medium', 'large'].includes(saved.fontSize) ? saved.fontSize : 'medium'
+    };
+  }
 
   const kind = vscode.window.activeColorTheme.kind;
   return {
@@ -288,8 +389,11 @@ async function handleMessage(state, message) {
     state.panel.webview.postMessage({
       type: 'confirmReparseResult',
       confirmed: answer === continueLabel,
-      encoding: typeof message.encoding === 'string' ? message.encoding : 'auto',
-      delimiter: typeof message.delimiter === 'string' ? message.delimiter : 'auto'
+      encoding: ['auto', 'utf-8', 'utf-8-bom', 'shift_jis', 'euc-jp', 'iso-2022-jp',
+        'utf-16le', 'utf-16be', 'windows-1252'].includes(message.encoding)
+        ? message.encoding : 'auto',
+      delimiter: ['auto', ',', '\t', ';', '|'].includes(message.delimiter)
+        ? message.delimiter : 'auto'
     });
     return;
   }
@@ -398,6 +502,10 @@ function getWebviewContent(webview) {
   );
 
   html = html.replace(/<script src=/g, `<script nonce="${nonce}" src=`);
+  const settings = getSettings();
+  html = html
+    .replace('<html lang="ja">', `<html lang="${settings.language}">`)
+    .replace('<body>', `<body data-theme="${settings.theme}">`);
   return html;
 }
 
